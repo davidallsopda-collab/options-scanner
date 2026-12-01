@@ -6,10 +6,15 @@ out to about 2 years out) from Yahoo, and saves them to docs/results.json.
 The phone page (docs/index.html) does all the picking and maths itself, so your
 budget and targets can change without waiting for a new scan.
 
+If Yahoo comes back empty for one stock, that stock's previous contracts are
+kept and stamped with the time they were fetched. If every stock comes back
+empty, the old file is left untouched and this still exits successfully.
+
 GitHub runs this 3 times a day on weekdays (see .github/workflows/scan.yml).
 You can also run it on your PC:  python scanner.py
 """
 
+import copy
 import json
 import os
 import sys
@@ -108,6 +113,73 @@ def scan_ticker(yf, symbol):
     return {"ticker": symbol, "spot": round(spot, 2), "expiries": expiries, "error": None}
 
 
+def load_saved(path):
+    """The last results file, or None if it is missing or unreadable."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return None
+    if isinstance(data, dict) and isinstance(data.get("tickers"), list):
+        return data
+    return None
+
+
+def has_contracts(ticker):
+    for expiry in ticker.get("expiries") or []:
+        if expiry.get("calls"):
+            return True
+    return False
+
+
+def keep_previous_where_empty(fresh, previous, as_of):
+    """Use the new scan, but put back the previous contracts when a ticker came back empty.
+
+    Returns (tickers, any_fresh). any_fresh is False when nothing new arrived,
+    in which case the caller leaves the old file alone.
+    """
+    prev_by = {}
+    prev_stamp = previous.get("updated_utc") if previous else None
+    for old in (previous or {}).get("tickers") or []:
+        symbol = str(old.get("ticker") or "").strip().upper()
+        if symbol:
+            prev_by[symbol] = old
+
+    merged = []
+    any_fresh = False
+    for ticker in fresh:
+        symbol = str(ticker.get("ticker") or "").strip().upper()
+        if has_contracts(ticker):
+            ticker["as_of_utc"] = as_of
+            merged.append(ticker)
+            any_fresh = True
+            continue
+        old = prev_by.get(symbol)
+        if old and has_contracts(old) and old.get("spot"):
+            kept = copy.deepcopy(old)
+            kept["name"] = ticker.get("name") or kept.get("name") or symbol
+            kept["error"] = None
+            if not kept.get("as_of_utc"):
+                kept["as_of_utc"] = prev_stamp
+            merged.append(kept)
+            print(f"  {symbol}: no new prices, keeping the contracts from {kept.get('as_of_utc')}")
+            continue
+        merged.append(ticker)
+    return merged, any_fresh
+
+
+def build_payload(fresh, previous, as_of):
+    """The file to save, or None when there is nothing new and the old file should stay."""
+    tickers, any_fresh = keep_previous_where_empty(fresh, previous, as_of)
+    if not any_fresh:
+        return None
+    return {
+        "updated_utc": as_of,
+        "fields": ["strike", "bid", "ask", "last", "iv", "volume", "open_interest"],
+        "tickers": tickers,
+    }
+
+
 def main():
     is_scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
     if is_scheduled and not due_now():
@@ -134,15 +206,12 @@ def main():
         tickers.append(result)
         time.sleep(1)
 
-    if not any(t["expiries"] for t in tickers):
+    as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    payload = build_payload(tickers, load_saved(OUT_FILE), as_of)
+    if payload is None:
         print("Nothing came back for any stock - keeping the old results.")
         return 0
 
-    payload = {
-        "updated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "fields": ["strike", "bid", "ask", "last", "iv", "volume", "open_interest"],
-        "tickers": tickers,
-    }
     os.makedirs(os.path.dirname(OUT_FILE), exist_ok=True)
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, separators=(",", ":"))
