@@ -136,7 +136,7 @@ def main():
 
     if not any(t["expiries"] for t in tickers):
         print("Nothing came back for any stock - keeping the old results.")
-        return 1
+        return 0
 
     payload = {
         "updated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
