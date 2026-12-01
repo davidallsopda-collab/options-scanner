@@ -41,6 +41,7 @@
   .linkbtn { display:flex; align-items:center; justify-content:center; min-height:44px; border:1px solid var(--accent);
              color:var(--accent); border-radius:12px; text-decoration:none; font-size:15px; font-weight:600; margin-top:10px; }
   .note { border:1px dashed #475569; border-radius:12px; padding:12px 14px; font-size:14px; color:#cbd5e1; line-height:1.5; margin-bottom:12px; }
+  .note.warn { border-color:var(--amber); color:#fde68a; }
   .heads { color:var(--amber); }
   details { margin-bottom:12px; }
   summary { min-height:44px; display:flex; align-items:center; font-size:14px; font-weight:600; color:var(--accent); cursor:pointer; }
@@ -127,6 +128,21 @@ function ago(iso) {
   var hrs = Math.round(mins / 60);
   if (hrs < 48) return hrs + " hr ago";
   return Math.round(hrs / 24) + " days ago";
+}
+function nyDateKey(iso) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+}
+function nyWhen(iso) {
+  return new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+function sessionNote(data) {
+  if (!data || !data.updated_utc || nyDateKey(data.updated_utc) >= nyDateKey(new Date().toISOString())) return "";
+  return "These figures are from a previous session (last updated " + nyWhen(data.updated_utc) + " New York time). A newer scan hasn't replaced them yet.";
+}
+function tickerNote(t, data) {
+  if (!t || !t.as_of_utc || !data || !data.updated_utc) return "";
+  if (!(new Date(data.updated_utc).getTime() - new Date(t.as_of_utc).getTime() > 2 * 60 * 1000)) return "";
+  return t.ticker + " is using earlier figures from " + nyWhen(t.as_of_utc) + " New York time, because the latest scan didn't get new prices for it.";
 }
 
 /* ---------- options maths (Black-Scholes, 4% interest) ---------- */
@@ -638,6 +654,9 @@ function render() {
   if (!d) return;
   if (state.view === "settings") { app.appendChild(renderSettings()); return; }
 
+  var banner = sessionNote(d);
+  if (banner) app.appendChild(h("div", { class: "note warn", text: banner }));
+
   var tabs = h("div", { class: "tabs" });
   d.tickers.forEach(function (t, i) {
     tabs.appendChild(h("button", { type: "button", class: i === state.tab ? "on" : "", text: t.ticker, onclick: function () { state.tab = i; render(); } }));
@@ -656,6 +675,8 @@ function render() {
     return;
   }
   prepare(t);
+  var older = tickerNote(t, d);
+  if (older) app.appendChild(h("div", { class: "note warn", text: older }));
   app.appendChild(state.view === "targets" ? renderTargets(t) : renderScanner(t));
   if (MERGER_TICKERS[t.ticker]) app.appendChild(whatIf(t));
 }
@@ -673,10 +694,10 @@ fetch("results.json?t=" + Date.now())
   .then(function (r) { if (!r.ok) throw new Error("no data"); return r.json(); })
   .then(function (data) {
     state.data = data;
-    var upd = document.getElementById("updated"), ageHrs = (Date.now() - new Date(data.updated_utc).getTime()) / 3600000;
+    var upd = document.getElementById("updated");
     var when = new Date(data.updated_utc).toLocaleString("en-GB", { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true });
     upd.textContent = "Updated " + ago(data.updated_utc) + " (" + when + "). Updates weekdays around 2:45 pm, 5:30 pm and 8:30 pm UK time.";
-    if (ageHrs > 20) { upd.className = "sub old"; upd.textContent += " Market closed, showing the last update."; }
+    if (sessionNote(data)) upd.className = "sub old";
     render();
   })
   .catch(function () {
