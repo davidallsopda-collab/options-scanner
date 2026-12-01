@@ -22,7 +22,8 @@ jobs:
           python-version: "3.12"
 
       - name: Install libraries
-        run: pip install yfinance pandas
+        # Pinned to the versions the last successful scan installed.
+        run: pip install "yfinance==1.8.0" "pandas==3.1.2"
 
       - name: Run scanner
         run: python scanner.py

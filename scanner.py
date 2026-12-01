@@ -19,7 +19,7 @@ import json
 import os
 import sys
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TICKERS_FILE = os.path.join(HERE, "tickers.json")
@@ -34,31 +34,136 @@ MAX_STRIKE = 3.0     # ...up to 300% of the share price
 # GitHub's timer often runs late or skips runs, so it is triggered every 15 minutes
 # and this check decides if an update is due: a scheduled run only does the scan if
 # the latest target time has passed and the saved results are older than that time.
+# Full-day US market holidays are skipped. On early-close days the 1:00pm close
+# drops any later slot, so the 3:30pm run does not happen. 9:45 and 12:30 still do.
 ET_SLOTS = [9 * 60 + 45, 12 * 60 + 30, 15 * 60 + 30]
 LAST_RUN_MINUTE = 16 * 60 + 30   # no scheduled scans after 4:30pm Eastern
+EARLY_CLOSE_MINUTE = 13 * 60     # 1:00pm Eastern, the usual short-day close
+
+
+def nth_weekday(year, month, weekday, n):
+    """weekday: Monday is 0. n is 1-based, so 3 is the third one that month."""
+    first = date(year, month, 1)
+    shift = (weekday - first.weekday()) % 7
+    return first + timedelta(days=shift + (n - 1) * 7)
+
+
+def last_weekday(year, month, weekday):
+    if month == 12:
+        cursor = date(year + 1, 1, 1) - timedelta(days=1)
+    else:
+        cursor = date(year, month + 1, 1) - timedelta(days=1)
+    return cursor - timedelta(days=(cursor.weekday() - weekday) % 7)
+
+
+def easter_sunday(year):
+    """Gregorian Easter. Good Friday is two days earlier."""
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    return date(year, month, day)
+
+
+def observed_holiday(day):
+    """A Saturday holiday is taken on Friday, a Sunday holiday on Monday."""
+    if day.weekday() == 5:
+        return day - timedelta(days=1)
+    if day.weekday() == 6:
+        return day + timedelta(days=1)
+    return day
+
+
+def market_holidays(year):
+    """Full-day NYSE closures. New Year's Day is not taken when it falls on a Saturday."""
+    closed = set()
+    new_year = date(year, 1, 1)
+    if new_year.weekday() != 5:
+        closed.add(observed_holiday(new_year))
+    closed.add(nth_weekday(year, 1, 0, 3))          # Martin Luther King Jr. Day
+    closed.add(nth_weekday(year, 2, 0, 3))          # Washington's Birthday
+    closed.add(easter_sunday(year) - timedelta(days=2))  # Good Friday
+    closed.add(last_weekday(year, 5, 0))            # Memorial Day
+    closed.add(observed_holiday(date(year, 6, 19)))  # Juneteenth
+    closed.add(observed_holiday(date(year, 7, 4)))   # Independence Day
+    closed.add(nth_weekday(year, 9, 0, 1))          # Labor Day
+    closed.add(nth_weekday(year, 11, 3, 4))         # Thanksgiving
+    closed.add(observed_holiday(date(year, 12, 25)))  # Christmas
+    return closed
+
+
+def is_market_holiday(day):
+    return day in market_holidays(day.year)
+
+
+def is_early_close(day):
+    """1:00pm Eastern: the Friday after Thanksgiving, Christmas Eve, and July 3
+    when that day is a normal weekday and not already a full-day holiday."""
+    if day.weekday() >= 5 or is_market_holiday(day):
+        return False
+    thanksgiving = nth_weekday(day.year, 11, 3, 4)
+    if day == thanksgiving + timedelta(days=1):
+        return True
+    if day == date(day.year, 12, 24):
+        return True
+    if day == date(day.year, 7, 3) and date(day.year, 7, 4).weekday() < 5:
+        return True
+    return False
+
+
+def slots_for(day):
+    """Update times still worth running. Empty on weekends and full holidays."""
+    if day.weekday() >= 5 or is_market_holiday(day):
+        return []
+    if is_early_close(day):
+        return [m for m in ET_SLOTS if m <= EARLY_CLOSE_MINUTE]
+    return list(ET_SLOTS)
 
 
 def update_due(now_et, last_update_utc):
     """now_et: aware datetime in New York. last_update_utc: aware datetime or None."""
-    if now_et.weekday() >= 5:
+    slots = slots_for(now_et.date())
+    if not slots:
         return False
     mins = now_et.hour * 60 + now_et.minute
-    passed = [m for m in ET_SLOTS if m <= mins]
+    passed = [m for m in slots if m <= mins]
     if not passed or mins > LAST_RUN_MINUTE:
         return False
-    slot = now_et.replace(hour=passed[-1] // 60, minute=passed[-1] % 60, second=0, microsecond=0)
+    slot_m = passed[-1]
+    slot = now_et.replace(hour=slot_m // 60, minute=slot_m % 60, second=0, microsecond=0)
     return last_update_utc is None or last_update_utc < slot
 
 
 def due_now():
+    """True when a scheduled run should scan.
+
+    Skips weekends, full-day US market holidays, and any slot after an early
+    close. On a short day the 9:45 and 12:30 updates still run.
+    """
     from zoneinfo import ZoneInfo
+    now = datetime.now(ZoneInfo("America/New_York"))
     last = None
     try:
         with open(OUT_FILE, encoding="utf-8") as f:
             last = datetime.fromisoformat(json.load(f)["updated_utc"])
     except Exception:
         pass
-    return update_due(datetime.now(ZoneInfo("America/New_York")), last)
+    due = update_due(now, last)
+    if not due and now.weekday() < 5 and is_market_holiday(now.date()):
+        print("US market holiday - not scanning.")
+    elif not due and is_early_close(now.date()) and now.hour * 60 + now.minute > EARLY_CLOSE_MINUTE:
+        print("Early close today - the 3:30pm update is skipped.")
+    return due
 
 
 def num(value, default=0.0):
