@@ -89,6 +89,16 @@
 </footer>
 
 <script>
+/* Skip hard-to-trade contracts. Edit these four numbers to loosen or tighten the lists.
+   A contract is left out when the bid is below MIN_BID, or the gap between bid and ask
+   is wider than MAX_SPREAD_OF_MID of the middle price (0.15 means 15%), or BOTH today's
+   volume and the open interest are under their minimums. One healthy number is enough
+   to keep it, so a quiet open still shows contracts people already hold. */
+var MIN_BID = 0.01;
+var MAX_SPREAD_OF_MID = 0.15;
+var MIN_VOLUME = 1;
+var MIN_OPEN_INTEREST = 10;
+
 /* ---------- tiny helpers ---------- */
 function h(tag, attrs, kids) {
   var e = document.createElement(tag);
@@ -194,8 +204,17 @@ function describeCall(t, x, c) {
   };
 }
 
+function tradeable(c) {
+  var bid = Number(c.bid), ask = Number(c.ask);
+  if (!(bid >= MIN_BID) || !(ask > 0)) return false;
+  var mid = (bid + ask) / 2;
+  if (!(mid > 0) || (ask - bid) / mid > MAX_SPREAD_OF_MID) return false;
+  if (!(Number(c.vol) >= MIN_VOLUME) && !(Number(c.oi) >= MIN_OPEN_INTEREST)) return false;
+  return true;
+}
+
 function scannerPicks(t, x, budget) {
-  var spot = t.spot, calls = x.calls.filter(function (c) { return c.price > 0; });
+  var spot = t.spot, calls = x.calls.filter(function (c) { return c.price > 0 && tradeable(c); });
   if (!calls.length) return { near: null, fit: null, cheapest: null };
   var near = calls.reduce(function (b, c) { return Math.abs(c.k - spot) < Math.abs(b.k - spot) ? c : b; });
   var afford = calls.filter(function (c) { return c.cost <= budget && c.k >= spot; });
@@ -348,7 +367,13 @@ function renderScanner(t) {
     if (x.date === lastDate) { wrap.appendChild(h("div", { class: "note", text: "Same expiry as the one above (" + fmtDate(x.date) + "). Nothing closer is listed yet." })); return; }
     lastDate = x.date;
     var p = scannerPicks(t, x, budget);
-    if (!p.near) { wrap.appendChild(h("div", { class: "note", text: "No usable prices for this expiry." })); return; }
+    if (!p.near) {
+      var anyPrice = x.calls.some(function (c) { return c.price > 0; });
+      wrap.appendChild(h("div", { class: "note", text: anyPrice
+        ? "No easy-to-trade contracts for this expiry. Left out: no bid, a bid/ask gap over " + Math.round(MAX_SPREAD_OF_MID * 100) + "% of the middle price, or almost no trading."
+        : "No usable prices for this expiry." }));
+      return;
+    }
     wrap.appendChild(scanCard(t, "NEAR TODAY'S PRICE", "#38bdf8", describeCall(t, x, p.near), budget));
     if (p.fit) {
       wrap.appendChild(scanCard(t, "FITS YOUR LIMIT · LONG SHOT", "#4ade80", describeCall(t, x, p.fit), budget));
@@ -395,10 +420,14 @@ function renderTargets(t) {
     var ch = chanceAbove(t.spot, tg.price, tDays / 365, atm.iv) * 100;
     reach.textContent = "Chance " + t.ticker + " is above " + px(tg.price) + " on " + fmtDate(tg.date) + " (est.): " + (ch < 1 ? "<1%" : Math.round(ch) + "%");
   }
-  var half = t.spot + (tg.price - t.spot) / 2, cands = [];
+  var half = t.spot + (tg.price - t.spot) / 2, cands = [], skippedTrade = 0;
   exps.forEach(function (x) {
     var Tr = (x.days - tDays) / 365;
     x.calls.forEach(function (c) {
+      if (!tradeable(c)) {
+        if (c.live && c.cost <= budget && c.cost >= 20 && c.k >= t.spot * 0.7 && c.k <= tg.price * 1.5) skippedTrade++;
+        return;
+      }
       if (!c.live || c.cost > budget || c.cost < 20 || c.k < t.spot * 0.7 || c.k > tg.price * 1.5) return;
       var worth = bsCall(tg.price, c.k, Tr, c.iv) * 100;
       if (worth <= c.cost) return;
@@ -413,7 +442,8 @@ function renderTargets(t) {
     });
   });
   if (!cands.length) {
-    empty("Nothing under " + money(budget) + " makes money if " + t.ticker + " only reaches " + px(tg.price) + " by " + fmtDate(tg.date) + ". The calls you can afford need a much bigger move. Try a higher target, or a bigger limit in Settings.");
+    if (skippedTrade) empty("Nothing under " + money(budget) + " is easy to trade for this target. Contracts with no bid, a wide bid/ask gap, or almost no trading are left out.");
+    else empty("Nothing under " + money(budget) + " makes money if " + t.ticker + " only reaches " + px(tg.price) + " by " + fmtDate(tg.date) + ". The calls you can afford need a much bigger move. Try a higher target, or a bigger limit in Settings.");
     return wrap;
   }
   /* five picks, each for a different reason, no repeats */
