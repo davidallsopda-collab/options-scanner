@@ -32,6 +32,15 @@
   .tabs button { flex:1; min-width:64px; min-height:44px; border-radius:12px; font-size:15px; font-weight:600;
                  cursor:pointer; border:1px solid var(--line); background:var(--card); color:var(--text); }
   .tabs button.on { background:var(--accent); border-color:var(--accent); color:var(--bg); }
+  .pctwrap { margin:0 0 12px; }
+  .pctwrap .small { margin:0 0 6px; }
+  .pcts { display:flex; gap:8px; }
+  .pcts button { flex:1; min-height:52px; padding:6px 4px; border-radius:12px; cursor:pointer;
+                 border:1px solid var(--line); background:var(--card); color:var(--text);
+                 display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; line-height:1.15; }
+  .pcts button .pctn { font-size:16px; font-weight:700; }
+  .pcts button .pctd { font-size:12px; font-weight:600; opacity:0.85; }
+  .pcts button.on { background:var(--accent); border-color:var(--accent); color:var(--bg); }
   .box { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
   .row { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
   .big { font-size:20px; font-weight:700; }
@@ -164,13 +173,31 @@ function chanceAbove(S, level, T, s) {
 }
 
 /* ---------- saved settings (this phone only) ---------- */
-var DEFAULTS = { budget: 1300, targets: {} };
+var LEAP_PCTS = [60, 65, 70];
+var DEFAULTS = { budget: 1300, targets: {}, leapPct: 65 };
+function cleanLeapPct(n) {
+  n = Number(n);
+  return LEAP_PCTS.indexOf(n) >= 0 ? n : DEFAULTS.leapPct;
+}
+/* Cents, so 65% of 1000 is 650.00 and the figure on screen is the one used in the maths. */
+function scaledTarget(price, pct) { return Math.round(price * pct) / 100; }
+function furthestExpiry(t) {
+  var best = null;
+  (t.expiries || []).forEach(function (x) {
+    if (!best || String(x.date) > String(best.date)) best = x;
+  });
+  return best;
+}
 function loadSettings() {
   try {
     var s = JSON.parse(localStorage.getItem("callScanner") || "null");
-    if (s && typeof s === "object") return { budget: Number(s.budget) > 0 ? Number(s.budget) : DEFAULTS.budget, targets: s.targets || {} };
+    if (s && typeof s === "object") return {
+      budget: Number(s.budget) > 0 ? Number(s.budget) : DEFAULTS.budget,
+      targets: s.targets || {},
+      leapPct: cleanLeapPct(s.leapPct)
+    };
   } catch (e) {}
-  return { budget: DEFAULTS.budget, targets: {} };
+  return { budget: DEFAULTS.budget, targets: {}, leapPct: DEFAULTS.leapPct };
 }
 function saveSettings(s) { try { localStorage.setItem("callScanner", JSON.stringify(s)); } catch (e) {} }
 
@@ -429,23 +456,91 @@ function renderTargets(t) {
   if (tg.price <= t.spot) { empty("Your target is at or below today's price, and a call only makes money if the stock rises. Try a higher target in Settings."); return wrap; }
 
   var exps = t.expiries.filter(function (x) { return x.days >= tDays; }).slice(0, 3);
-  if (!exps.length) { empty("Yahoo doesn't list options that far out for " + t.ticker + " yet. Try an earlier date."); return wrap; }
+  /* When the target date is past every listed expiry, rank the furthest one
+     at 60/65/70% of the target price instead of stopping. */
+  var fallback = null;
+  var rankPrice = tg.price, rankDays = tDays, rankDate = tg.date;
+  if (!exps.length) {
+    var far = furthestExpiry(t);
+    if (!far) { empty("Yahoo doesn't list any options for " + t.ticker + " yet."); return wrap; }
+    var share = cleanLeapPct(s.leapPct);
+    rankPrice = scaledTarget(tg.price, share);
+    rankDays = far.days;
+    rankDate = far.date;
+    fallback = { pct: share, far: far };
+    exps = [far];
+    wrap.appendChild(h("div", { class: "note", text:
+      "Yahoo only lists options out to " + fmtDate(far.date) + " for " + t.ticker +
+      ", which is before your " + fmtDate(tg.date) + " date. " +
+      (rankPrice > t.spot
+        ? "Calls are ranked for " + share + "% of your " + px(tg.price) + " target, which is " + px(rankPrice) + ", on " + fmtDate(far.date) + "."
+        : share + "% of your " + px(tg.price) + " target is " + px(rankPrice) + ", instead of the full " + px(tg.price) + ".") }));
+    wrap.appendChild(leapPicker(share));
+    if (!(rankPrice > t.spot)) {
+      empty(leapBelowSpot(share, rankPrice));
+      return wrap;
+    }
+  }
+
+  function leapPicker(current) {
+    var row = h("div", { class: "pcts", role: "group", "aria-label": "How much of your target to use" });
+    LEAP_PCTS.forEach(function (n) {
+      row.appendChild(h("button", {
+        type: "button",
+        class: n === current ? "on" : "",
+        "aria-pressed": n === current ? "true" : "false",
+        onclick: function () {
+          if (state.settings.leapPct === n) return;
+          state.settings.leapPct = n;
+          saveSettings(state.settings);
+          render();
+        }
+      }, [
+        h("span", { class: "pctn", text: n + "%" }),
+        h("span", { class: "pctd", text: px(scaledTarget(tg.price, n)) })
+      ]));
+    });
+    return h("div", { class: "pctwrap" }, [
+      h("div", { class: "small dim", text: "How much of your target to use" }),
+      row
+    ]);
+  }
+  function leapBelowSpot(pct, scaled) {
+    var msg = pct + "% of your " + px(tg.price) + " target is " + px(scaled) +
+      ", which is at or below today's price of " + px(t.spot) +
+      ". A call only makes money if the share price rises, so there is nothing to rank at " + pct + "%.";
+    var higher = LEAP_PCTS.filter(function (n) { return n > pct && scaledTarget(tg.price, n) > t.spot; });
+    if (higher.length) {
+      var opts = higher.map(function (n) { return n + "% (" + px(scaledTarget(tg.price, n)) + ")"; });
+      msg += " Try " + (opts.length > 1 ? opts[0] + " or " + opts[1] : opts[0]) +
+        (opts.length > 1 ? ". Both are above today's price." : ". That is above today's price.");
+    } else if (pct < 70) {
+      msg += " Even 70% of your target (" + px(scaledTarget(tg.price, 70)) +
+        ") is at or below today's price. Set a higher target in Settings if you want a price the stock still has to rise to.";
+    } else {
+      msg += " Set a higher target in Settings if you want a price the stock still has to rise to.";
+    }
+    return msg;
+  }
 
   var atm = exps[0].calls.reduce(function (b, c) { return !b || Math.abs(c.k - t.spot) < Math.abs(b.k - t.spot) ? c : b; }, null);
   if (atm) {
-    var ch = chanceAbove(t.spot, tg.price, tDays / 365, atm.iv) * 100;
-    reach.textContent = "Chance " + t.ticker + " is above " + px(tg.price) + " on " + fmtDate(tg.date) + " (est.): " + (ch < 1 ? "<1%" : Math.round(ch) + "%");
+    var ch = chanceAbove(t.spot, rankPrice, rankDays / 365, atm.iv) * 100;
+    var chTxt = ch < 1 ? "<1%" : Math.round(ch) + "%";
+    reach.textContent = fallback
+      ? "Chance of reaching " + px(rankPrice) + " (" + fallback.pct + "% of your target) by " + fmtDate(rankDate) + " (est.): " + chTxt
+      : "Chance " + t.ticker + " is above " + px(tg.price) + " on " + fmtDate(tg.date) + " (est.): " + chTxt;
   }
-  var half = t.spot + (tg.price - t.spot) / 2, cands = [], skippedTrade = 0;
+  var half = t.spot + (rankPrice - t.spot) / 2, cands = [], skippedTrade = 0;
   exps.forEach(function (x) {
-    var Tr = (x.days - tDays) / 365;
+    var Tr = (x.days - rankDays) / 365;
     x.calls.forEach(function (c) {
       if (!tradeable(c)) {
-        if (c.live && c.cost <= budget && c.cost >= 20 && c.k >= t.spot * 0.7 && c.k <= tg.price * 1.5) skippedTrade++;
+        if (c.live && c.cost <= budget && c.cost >= 20 && c.k >= t.spot * 0.7 && c.k <= rankPrice * 1.5) skippedTrade++;
         return;
       }
-      if (!c.live || c.cost > budget || c.cost < 20 || c.k < t.spot * 0.7 || c.k > tg.price * 1.5) return;
-      var worth = bsCall(tg.price, c.k, Tr, c.iv) * 100;
+      if (!c.live || c.cost > budget || c.cost < 20 || c.k < t.spot * 0.7 || c.k > rankPrice * 1.5) return;
+      var worth = bsCall(rankPrice, c.k, Tr, c.iv) * 100;
       if (worth <= c.cost) return;
       cands.push({
         c: c, x: x, worth: worth,
@@ -458,8 +553,15 @@ function renderTargets(t) {
     });
   });
   if (!cands.length) {
-    if (skippedTrade) empty("Nothing under " + money(budget) + " is easy to trade for this target. Contracts with no bid, a wide bid/ask gap, or almost no trading are left out.");
-    else empty("Nothing under " + money(budget) + " makes money if " + t.ticker + " only reaches " + px(tg.price) + " by " + fmtDate(tg.date) + ". The calls you can afford need a much bigger move. Try a higher target, or a bigger limit in Settings.");
+    if (skippedTrade) {
+      empty(fallback
+        ? "Nothing under " + money(budget) + " is easy to trade for a share price of " + px(rankPrice) + " on " + fmtDate(rankDate) + ". Contracts with no bid, a wide bid/ask gap, or almost no trading are left out."
+        : "Nothing under " + money(budget) + " is easy to trade for this target. Contracts with no bid, a wide bid/ask gap, or almost no trading are left out.");
+    } else if (fallback) {
+      empty("Nothing under " + money(budget) + " makes money if " + t.ticker + " only reaches " + px(rankPrice) + " by " + fmtDate(rankDate) + " (" + fallback.pct + "% of your " + px(tg.price) + " target). The calls you can afford need a bigger move. " + (fallback.pct < 70 ? "Try a higher percentage, a higher target, or a bigger limit in Settings." : "Try a higher target, or a bigger limit in Settings."));
+    } else {
+      empty("Nothing under " + money(budget) + " makes money if " + t.ticker + " only reaches " + px(tg.price) + " by " + fmtDate(tg.date) + ". The calls you can afford need a much bigger move. Try a higher target, or a bigger limit in Settings.");
+    }
     return wrap;
   }
   /* five picks, each for a different reason, no repeats */
@@ -486,7 +588,9 @@ function renderTargets(t) {
       toneHead(h("span", { class: "tag", style: "color:" + color, text: tag }), tone),
       h("div", { class: "row" }, [h("div", { class: "big", style: "font-weight:600", text: strikeTxt(p.c.k) + " call" }), h("div", { class: "big", text: money(p.c.cost) })]),
       h("div", { class: "small dim", text: "Expires " + fmtDate(p.x.date) }),
-      h("div", { class: "small", style: "color:#cbd5e1", text: "If you are right, it is worth about " + money(p.worth) + " (" + (p.worth - p.c.cost >= 0 ? "+" : "") + money(p.worth - p.c.cost) + ") on " + fmtDate(tg.date) + "." }),
+      h("div", { class: "small", style: "color:#cbd5e1", text: fallback
+        ? "If the share price is " + px(rankPrice) + " on " + fmtDate(rankDate) + " (" + fallback.pct + "% of your " + px(tg.price) + " target), this is worth about " + money(p.worth) + " (" + (p.worth - p.c.cost >= 0 ? "+" : "") + money(p.worth - p.c.cost) + ")."
+        : "If you are right, it is worth about " + money(p.worth) + " (" + (p.worth - p.c.cost >= 0 ? "+" : "") + money(p.worth - p.c.cost) + ") on " + fmtDate(tg.date) + "." }),
       h("div", { class: "grid3" }, [cell("If you're right", p.right), cell("Halfway there", p.half), cell("Goes nowhere", p.flat)]),
       h("div", { class: "grid3" }, [
         statCell("Odds (est.)", p.odds < 1 ? "<1%" : Math.round(p.odds) + "%", tone.cls),
@@ -494,13 +598,19 @@ function renderTargets(t) {
         statCell("Rise needed", ((p.be / t.spot - 1) * 100).toFixed(0) + "%", (p.be / t.spot - 1) * 100 < 10 ? "g" : ((p.be / t.spot - 1) * 100 < 25 ? "a" : "o"))
       ]),
       h("div", { class: "small dim", text: "Odds = the estimated chance " + t.ticker + " finishes above the break-even price when the call expires (same as the Scanner tab). It's not the chance of hitting your target." }),
-      payoffChart({ S: t.spot, K: p.c.k, cost: p.c.cost, iv: p.c.iv, Tr: (p.x.days - tDays) / 365, be: p.be, target: tg.price,
-        caption: "Estimated profit or loss on your target date (" + fmtDate(tg.date) + ") if the share price is at each level." }),
-      h("div", { class: "small a", text: p.x.days - tDays < 14 ? "All or nothing: it expires around your target date." : "The extra weeks after your date keep some value if the move comes late." })
+      payoffChart({ S: t.spot, K: p.c.k, cost: p.c.cost, iv: p.c.iv, Tr: (p.x.days - rankDays) / 365, be: p.be, target: rankPrice,
+        caption: fallback
+          ? "Estimated profit or loss on " + fmtDate(rankDate) + " if the share price is at each level. The target line is " + px(rankPrice) + ", " + fallback.pct + "% of your " + px(tg.price) + " target."
+          : "Estimated profit or loss on your target date (" + fmtDate(tg.date) + ") if the share price is at each level." }),
+      h("div", { class: "small a", text: fallback
+        ? "All or nothing: this call expires on " + fmtDate(p.x.date) + ", the furthest date Yahoo lists, which is before your " + fmtDate(tg.date) + " target."
+        : (p.x.days - tDays < 14 ? "All or nothing: it expires around your target date." : "The extra weeks after your date keep some value if the move comes late.") })
     ]);
   }
   chosen.forEach(function (c) { wrap.appendChild(card(c[0], c[1], c[2])); });
-  wrap.appendChild(h("div", { class: "small dim", text: "Values on your date are estimates that assume the market's expected price swings stay the same. Halfway there means the stock is at " + px(half) + " on your date. Up to five calls are shown, each picked for a different reason, with no repeats." }));
+  wrap.appendChild(h("div", { class: "small dim", text: fallback
+    ? "Values on " + fmtDate(rankDate) + " are estimates that assume the market's expected price swings stay the same. Halfway there means the stock is at " + px(half) + " on that date, halfway from today's price to " + px(rankPrice) + ". Up to five calls are shown, each picked for a different reason, with no repeats."
+    : "Values on your date are estimates that assume the market's expected price swings stay the same. Halfway there means the stock is at " + px(half) + " on your date. Up to five calls are shown, each picked for a different reason, with no repeats." }));
   return wrap;
 }
 
