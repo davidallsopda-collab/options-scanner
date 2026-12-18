@@ -3,5 +3,6 @@
   { "symbol": "MRVL", "name": "Marvell" },
   { "symbol": "MU", "name": "Micron" },
   { "symbol": "SPCX", "name": "SpaceX" },
-  { "symbol": "NVDA", "name": "NVDA" }
+  { "symbol": "NVDA", "name": "NVDA" },
+  { "symbol": "ALAB", "name": "ALAB" }
 ]
