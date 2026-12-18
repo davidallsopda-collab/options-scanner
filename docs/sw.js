@@ -1,5 +1,5 @@
 // Lets the page open like an app and keep working with the last results if the signal drops.
-const CACHE = "call-scanner-v4";
+const CACHE = "call-scanner-v5";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon.svg"];
 
 self.addEventListener("install", function (e) {

@@ -2,7 +2,7 @@
 Call options data grabber for the phone page.
 
 Reads the stock list from tickers.json, pulls call option prices (about 1 month
-out to about 2 years out) from Yahoo, and saves them to docs/results.json.
+out to a little over 3 years) from Yahoo, and saves them to docs/results.json.
 The phone page (docs/index.html) does all the picking and maths itself, so your
 budget and targets can change without waiting for a new scan.
 
@@ -26,7 +26,7 @@ TICKERS_FILE = os.path.join(HERE, "tickers.json")
 OUT_FILE = os.path.join(HERE, "docs", "results.json")
 
 MIN_DAYS = 20        # ignore expiries sooner than this
-MAX_DAYS = 800       # ignore expiries further than this (about 2 years plus a bit)
+MAX_DAYS = 1300      # equity LEAPS can be listed ~39 months out; 800 could drop the newest ones
 MIN_STRIKE = 0.6     # keep strikes from 60% of the share price...
 MAX_STRIKE = 3.0     # ...up to 300% of the share price
 
