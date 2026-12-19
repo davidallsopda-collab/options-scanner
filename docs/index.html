@@ -74,6 +74,34 @@
            background:none; color:var(--dim); font-size:14px; font-weight:600; cursor:pointer; }
   footer { color:var(--dim); font-size:12px; line-height:1.55; border-top:1px solid var(--line); padding-top:14px; margin-top:8px; }
   .hidden { display:none; }
+  select { min-height:44px; width:100%; background:var(--bg); border:1px solid #475569; border-radius:10px; color:var(--text); font-size:16px; padding:0 10px; }
+  /* InvestAnswers levels */
+  .iabar { position:relative; height:14px; border-radius:999px; background:#334155; margin:4px 0 2px; }
+  .iabar .zone { position:absolute; left:0; top:0; bottom:0; border-radius:999px 0 0 999px; background:#166534; }
+  .iabar .now { position:absolute; top:-5px; width:4px; height:24px; margin-left:-2px; border-radius:2px; background:var(--text); }
+  .trio { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; }
+  .trio div { border-radius:10px; padding:8px 4px; text-align:center; font-size:12px; font-weight:700; line-height:1.35; }
+  .trio b { display:block; font-size:16px; }
+  .sc-bear { background:#3a1d24; color:#fca5a5; } .sc-exp { background:#3a2e14; color:#fcd34d; } .sc-bull { background:#163a2a; color:#86efac; }
+  .sc-no { background:#1f2733; color:#8a94a3; text-decoration:line-through; }
+  .playbtn { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:44px; border-radius:12px; border:0;
+             background:#0c4a6e; color:#bae6fd; font-size:15px; font-weight:700; cursor:pointer; margin-top:2px; }
+  .tappable { cursor:pointer; }
+  /* playground */
+  .play { position:fixed; inset:0; z-index:50; background:var(--bg); overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .play .in { max-width:640px; margin:0 auto; padding:calc(12px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:12px; }
+  .play .top { display:flex; align-items:center; gap:12px; }
+  .play .back { width:44px; height:44px; flex:none; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); font-size:22px; cursor:pointer; }
+  .play .res { border-radius:14px; padding:14px 16px; border:2px solid; display:flex; flex-direction:column; gap:4px; }
+  .play .res .pl { font-size:32px; font-weight:800; }
+  .play input[type=range] { padding:0; border:0; background:none; min-height:36px; accent-color:var(--accent); }
+  .play .chips { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:6px; }
+  .play .chips button, .play .trio button { min-height:44px; border-radius:10px; border:0; font-size:12px; font-weight:700; cursor:pointer; line-height:1.3; }
+  .play .chips button { background:var(--bg); color:#cbd5e1; border:1px solid var(--line); }
+  .play .chips button.on { background:var(--accent); color:var(--bg); border-color:var(--accent); }
+  .play .grid { display:grid; grid-template-columns:64px repeat(4, minmax(0,1fr)); gap:5px; align-items:center; }
+  .play .grid button { min-height:42px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer; border:2px solid transparent; }
+  .play .chart { touch-action:pan-y; cursor:crosshair; }
 </style>
 </head>
 <body>
@@ -273,6 +301,269 @@ function scannerPicks(t, x, budget) {
   return { near: near, fit: fit, cheapest: cheapest };
 }
 
+/* ---------- InvestAnswers (IA) levels ----------
+   Built-in levels come from ia.json. Edits made in Settings are saved on this phone
+   and win over the file. Each stock's price on any date is worked out by growing from
+   "base" (the price on as_of) at a steady rate that lands on its 2030 bear/expected/bull
+   target at the end of 2030. */
+var IA_END = "2030-12-31";
+var IA_NAMES = ["Bear", "Expected", "Bull"], IA_CLS = ["sc-bear", "sc-exp", "sc-bull"];
+var IA_VIEWS = { bullish: { label: "Bullish", color: "#4ade80" }, watching: { label: "Watching", color: "#94a3b8" }, bearish: { label: "Bearish", color: "#f87171" } };
+var iaFile = null;
+function iaEdits() { try { return JSON.parse(localStorage.getItem("callScannerIA") || "{}") || {}; } catch (e) { return {}; } }
+function iaSaveEdits(o) { try { localStorage.setItem("callScannerIA", JSON.stringify(o)); } catch (e) {} }
+function iaFor(sym) {
+  var ed = iaEdits()[sym], base = iaFile && iaFile.stocks ? iaFile.stocks[sym] : null, o;
+  if (ed) o = ed;
+  else if (base) { o = JSON.parse(JSON.stringify(base)); o.as_of = o.as_of || iaFile.as_of; }
+  else return null;
+  if (!o || !o.t2030 || !(o.base > 0) || !o.as_of) return null;
+  return o;
+}
+function yrsBetween(a, b) { return (new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / (365.25 * 86400000); }
+function iaPrice(o, dateStr, i) {
+  var span = yrsBetween(o.as_of, IA_END), y = yrsBetween(o.as_of, dateStr);
+  if (!(span > 0) || !(o.t2030[i] > 0)) return null;
+  return o.base * Math.pow(o.t2030[i] / o.base, y / span);
+}
+function iaTrio(o, dateStr) { return [0, 1, 2].map(function (i) { return iaPrice(o, dateStr, i); }); }
+function isoIn(days) { return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10); }
+function monthLabel(days) { var d = new Date(Date.now() + days * 86400000); return d.toLocaleDateString("en-GB", { month: "short" }) + " '" + String(d.getFullYear()).slice(2); }
+function shortDate(s) { return new Date(s + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }); }
+
+function iaBox(t) {
+  var o = iaFor(t.ticker); if (!o) return null;
+  var v = IA_VIEWS[o.view] || IA_VIEWS.watching;
+  var kids = [h("div", { class: "row", style: "align-items:center" }, [
+    h("span", { class: "tag", style: "color:var(--accent)", text: "INVESTANSWERS" }),
+    h("span", { class: "pill", style: "color:" + v.color + ";border-color:" + v.color, text: v.label + " · " + shortDate(o.as_of) })
+  ])];
+  if (o.floor > 0) {
+    var lo = o.floor * 0.8, hi = Math.max(t.spot * 1.12, o.floor * 1.4), gap = (t.spot / o.floor - 1) * 100;
+    var pos = function (P) { return Math.max(0, Math.min(100, (P - lo) / (hi - lo) * 100)); };
+    var badge = gap < 0 ? { t: "Below IA floor", c: "#fbbf24" } : gap <= 5 ? { t: "Near IA floor", c: "#4ade80" } : { t: Math.round(gap) + "% above floor", c: "#94a3b8" };
+    kids.push(h("div", { class: "row", style: "align-items:center" }, [
+      h("div", { style: "font-size:15px;font-weight:700", text: "IA floor " + px(o.floor).replace(".00", "") }),
+      h("span", { class: "pill", style: "color:" + badge.c + ";border-color:" + badge.c + (gap <= 5 ? ";background:rgba(74,222,128,.12)" : ""), text: badge.t })
+    ]));
+    var bar = h("div", { class: "iabar", role: "img", "aria-label": "Price " + px(t.spot) + " against the IA floor of " + px(o.floor) });
+    bar.appendChild(h("div", { class: "zone", style: "width:" + pos(o.floor * 1.05).toFixed(1) + "%" }));
+    bar.appendChild(h("div", { class: "now", style: "left:" + pos(t.spot).toFixed(1) + "%" }));
+    kids.push(bar);
+    kids.push(h("div", { class: "small dim", text: "Green zone = within 5% of the floor, where IA sees buying chances" + (o.floorNote ? " (" + o.floorNote + ")." : ".") }));
+  }
+  if (o.short > 0) kids.push(h("div", { class: "small", style: "color:#cbd5e1", text: "Short-term target " + px(o.short).replace(".00", "") + (o.shortNote ? ": " + o.shortNote : "") }));
+  else if (o.shortNote) kids.push(h("div", { class: "small", style: "color:#cbd5e1", text: o.shortNote }));
+  kids.push(h("div", { class: "small dim", text: "2030: " + o.t2030.map(function (p, i) { return money(p) + " " + IA_NAMES[i].toLowerCase(); }).join(" · ") }));
+  return h("div", { class: "box", style: "display:flex;flex-direction:column;gap:8px" }, kids);
+}
+
+function iaFrameRow(t, dateStr, label) {
+  var o = iaFor(t.ticker); if (!o) return null;
+  var tri = iaTrio(o, dateStr);
+  return h("div", { style: "margin-bottom:10px" }, [
+    h("div", { class: "small dim", style: "margin-bottom:6px", text: label || ("IA price by " + fmtDate(dateStr)) }),
+    h("div", { class: "trio" }, tri.map(function (p, i) {
+      return h("div", { class: IA_CLS[i] }, [IA_NAMES[i], h("b", { text: p ? money(p) : "–" })]);
+    }))
+  ]);
+}
+
+/* ✓/✗ for each IA case: does the share price on the expiry date beat break-even? */
+function iaChips(t, x, be) {
+  var o = iaFor(t.ticker); if (!o) return null;
+  var tri = iaTrio(o, x.date);
+  return h("div", null, [
+    h("div", { class: "small dim", style: "margin-bottom:6px", text: "Makes money at expiry if IA's…" }),
+    h("div", { class: "trio" }, tri.map(function (p, i) {
+      var ok = p && p > be;
+      return h("div", { class: ok ? IA_CLS[i] : "sc-no", title: IA_NAMES[i] + " " + (p ? money(p) : "") }, [(ok ? "✓ " : "✗ ") + IA_NAMES[i]]);
+    }))
+  ]);
+}
+
+/* ---------- playground: drag price and date to see profit before expiry ---------- */
+function openPlay(t, p, opts) {
+  opts = opts || {};
+  var c = p.c, x = p.x, K = c.k, cost = c.cost, iv = c.iv, be = c.k + c.price, maxD = Math.max(1, x.days);
+  var o = iaFor(t.ticker), triExp = o ? iaTrio(o, x.date) : null;
+  var lo = Math.max(1, Math.floor(t.spot * 0.6 / 5) * 5);
+  var hiGuess = Math.max(t.spot * 2, be * 1.5, opts.price ? opts.price * 1.3 : 0, triExp && triExp[2] ? Math.min(triExp[2] * 1.1, t.spot * 6) : 0);
+  var step = hiGuess > 1000 ? 10 : 5, hi = Math.ceil(hiGuess / step) * step;
+  var st = {
+    S: Math.round(Math.min(hi, Math.max(lo, opts.price || (triExp && triExp[1]) || be * 1.2)) / step) * step,
+    d: Math.round(Math.min(maxD, Math.max(0, opts.days != null ? opts.days : maxD)))
+  };
+  function val(S, d) { return bsCall(S, K, Math.max(0, (x.days - d) / 365), iv) * 100; }
+  function pl(S, d) { return val(S, d) - cost; }
+  function dateAt(d) { return isoIn(d); }
+  function kfmt(n) { var a = Math.abs(n); return (n < 0 ? "−" : "+") + (a >= 10000 ? "$" + Math.round(a / 1000) + "k" : a >= 1000 ? "$" + (a / 1000).toFixed(1) + "k" : "$" + Math.round(a)); }
+
+  var W = 340, H = 220, L = 8, R = 8, T = 10, B = 26;
+  var maxY = Math.max(pl(hi, 0), pl(hi, maxD), cost * 0.2), minY = -cost * 1.08;
+  function X(S) { return L + (S - lo) / (hi - lo) * (W - L - R); }
+  function Y(v) { return T + (maxY - Math.max(minY, Math.min(maxY, v))) / (maxY - minY) * (H - T - B); }
+  function path(d) { var s = ""; for (var i = 0; i <= 90; i++) { var S = lo + (hi - lo) * i / 90; s += (i ? "L" : "M") + X(S).toFixed(1) + " " + Y(pl(S, d)).toFixed(1); } return s; }
+
+  var ov = h("div", { class: "play", role: "dialog", "aria-modal": "true", "aria-label": "Playground for the " + strikeTxt(K) + " call" });
+  var inner = h("div", { class: "in" });
+  ov.appendChild(inner);
+  inner.appendChild(h("div", { class: "top" }, [
+    h("button", { class: "back", type: "button", "aria-label": "Back", text: "‹", onclick: function () { history.back(); } }),
+    h("div", null, [
+      h("div", { class: "big", text: t.ticker + " " + strikeTxt(K) + " call" }),
+      h("div", { class: "small dim", text: "Expires " + fmtDate(x.date) + " · cost " + money(cost) + " · break-even " + px(be) })
+    ])
+  ]));
+
+  var res = h("div", { class: "res" }), resLine = h("div", { class: "small", style: "color:#cbd5e1" }),
+      resPl = h("div", { class: "pl" }), resPct = h("div", { style: "font-size:18px;font-weight:800" }), resWorth = h("div", { class: "small", style: "color:#cbd5e1" });
+  res.appendChild(resLine);
+  res.appendChild(h("div", { class: "row" }, [resPl, resPct]));
+  res.appendChild(resWorth);
+  inner.appendChild(res);
+
+  var chartBox = h("div", { class: "box", style: "padding:12px 10px 8px;margin:0" });
+  var legDate = h("span");
+  var legNow = h("span", null, [h("i", { style: "background:#38bdf8;border-radius:2px;height:3px;width:14px" }), legDate]);
+  chartBox.appendChild(h("div", { class: "legend", style: "padding:0 4px 6px" }, [
+    legNow,
+    h("span", null, [h("i", { style: "background:#64748b;border-radius:2px;height:3px;width:14px" }), "on expiry"]),
+    h("span", null, [h("i", { style: "background:#fbbf24;border-radius:1px;width:3px;height:12px" }), "break-even"]),
+    o ? h("span", null, [h("i", { style: "background:linear-gradient(90deg,#f87171 33%,#fbbf24 33% 66%,#4ade80 66%);border-radius:1px;width:14px;height:10px" }), "IA targets"]) : null
+  ]));
+  var svg = sv("svg", { viewBox: "0 0 " + W + " " + H, width: "100%", class: "chart", role: "img", "aria-label": "Profit or loss by share price. Drag to pick a price." });
+  var gZero = sv("line", { x1: L, x2: W - R, stroke: "#475569", "stroke-width": "1.5" });
+  var gBe = sv("line", { y1: T, y2: H - B, stroke: "#fbbf24", "stroke-width": "1.5", "stroke-dasharray": "4 4" });
+  var gNowS = sv("line", { y1: T, y2: H - B, stroke: "#94a3b8", "stroke-width": "1", "stroke-dasharray": "2 4" });
+  var gExp = sv("path", { fill: "none", stroke: "#64748b", "stroke-width": "2", "stroke-dasharray": "6 4" });
+  var gNow = sv("path", { fill: "none", stroke: "#38bdf8", "stroke-width": "3", "stroke-linejoin": "round" });
+  var gSel = sv("line", { y1: T, y2: H - B, stroke: "#e2e8f0", "stroke-width": "1" });
+  var gDot = sv("circle", { r: "7", fill: "#0f172a", stroke: "#e2e8f0", "stroke-width": "3" });
+  var iaTicks = [0, 1, 2].map(function (i) { return sv("line", { y1: H - B + 4, y2: H - B + 18, stroke: ["#f87171", "#fbbf24", "#4ade80"][i], "stroke-width": "4", "stroke-linecap": "round" }); });
+  [gZero, gBe, gNowS, gExp, gNow, gSel, gDot].forEach(function (e) { svg.appendChild(e); });
+  if (o) iaTicks.forEach(function (e) { svg.appendChild(e); });
+  svg.appendChild(sv("text", { x: L, y: H - 2, fill: "#94a3b8", "font-size": "10" }, money(lo)));
+  svg.appendChild(sv("text", { x: W - R, y: H - 2, fill: "#94a3b8", "font-size": "10", "text-anchor": "end" }, money(hi)));
+  chartBox.appendChild(svg);
+  chartBox.appendChild(h("div", { class: "small dim", style: "text-align:center;padding-top:4px", text: "Touch or drag the graph to pick a share price" }));
+  inner.appendChild(chartBox);
+
+  function pickFromPointer(e) {
+    var r = svg.getBoundingClientRect(), vx = (e.clientX - r.left) / r.width * W;
+    st.S = Math.round(Math.min(hi, Math.max(lo, lo + (vx - L) / (W - L - R) * (hi - lo))) / step) * step; update();
+  }
+  var dragging = false;
+  svg.addEventListener("pointerdown", function (e) { dragging = true; pickFromPointer(e); });
+  svg.addEventListener("pointermove", function (e) { if (dragging) pickFromPointer(e); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(function (n) { svg.addEventListener(n, function () { dragging = false; }); });
+
+  /* price slider + IA buttons */
+  var priceOut = h("span", { style: "font-weight:800;color:var(--accent)" });
+  var priceIn = h("input", { type: "range", id: "pg-price", min: String(lo), max: String(hi), step: String(step) });
+  priceIn.addEventListener("input", function () { st.S = Number(priceIn.value); update(); });
+  var priceBox = h("div", { class: "box", style: "display:flex;flex-direction:column;gap:6px;margin:0" }, [
+    h("div", { class: "row" }, [h("label", { for: "pg-price", style: "font-size:15px;font-weight:700;color:var(--text);display:block", text: "Share price" }), priceOut]),
+    priceIn
+  ]);
+  var iaBtns = null;
+  if (o) {
+    iaBtns = h("div", { class: "trio" });
+    priceBox.appendChild(iaBtns);
+    priceBox.appendChild(h("div", { class: "small dim", text: "IA's bear / expected / bull price for the date you've picked" }));
+  }
+  inner.appendChild(priceBox);
+
+  /* date slider + quick chips */
+  var dateOut = h("span", { style: "font-weight:800;color:var(--accent)" });
+  var dateIn = h("input", { type: "range", id: "pg-date", min: "0", max: String(maxD), step: "1" });
+  dateIn.addEventListener("input", function () { st.d = Number(dateIn.value); update(); });
+  var marks = [["Today", 0], ["", Math.round(maxD * 0.25)], ["", Math.round(maxD * 0.5)], ["", Math.round(maxD * 0.75)], ["Expiry", maxD]];
+  var chipRow = h("div", { class: "chips" });
+  var chipEls = marks.map(function (m) {
+    var b = h("button", { type: "button", text: m[0] || monthLabel(m[1]), onclick: function () { st.d = m[1]; update(); } });
+    chipRow.appendChild(b); return b;
+  });
+  inner.appendChild(h("div", { class: "box", style: "display:flex;flex-direction:column;gap:6px;margin:0" }, [
+    h("div", { class: "row" }, [h("label", { for: "pg-date", style: "font-size:15px;font-weight:700;color:var(--text);display:block", text: "Date" }), dateOut]),
+    dateIn, chipRow
+  ]));
+
+  /* profit grid */
+  var gridPrices = [t.spot, be, (be + hi) / 2, hi * 0.95].map(function (v) { return Math.round(v / step) * step; })
+    .filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; });
+  var gridDays = marks.slice(1).map(function (m) { return m[1]; });
+  var grid = h("div", { class: "grid", style: "grid-template-columns:64px repeat(" + gridPrices.length + ", minmax(0,1fr))" });
+  inner.appendChild(h("div", { class: "box", style: "display:flex;flex-direction:column;gap:8px;margin:0" }, [
+    h("div", { style: "font-size:15px;font-weight:700", text: "Profit at a glance" }),
+    h("div", { class: "small dim", style: "margin-top:-4px", text: "Rows are dates, columns are share prices. Tap a square to jump there." }),
+    grid
+  ]));
+
+  inner.appendChild(h("details", { class: "box", style: "margin:0" }, [
+    h("summary", { text: "Why it's worth something before expiry" }),
+    h("div", { class: "small", style: "color:#cbd5e1;padding-top:6px", text: "Until " + fmtDate(x.date) + " the call still has time left, so it's worth more than just the share price minus " + strikeTxt(K) + ". The blue line estimates that with the standard options formula (Black-Scholes) using this option's own volatility from Yahoo (" + Math.round(iv * 100) + "%). The grey dashed line is what it's worth on the last day. Real prices move with the market's mood, so treat these as a guide." })
+  ]));
+  inner.appendChild(h("div", { class: "small dim", style: "text-align:center", text: "Estimates for paper trading, not financial advice." }));
+
+  function update() {
+    var P = pl(st.S, st.d), Wv = val(st.S, st.d), pos = P >= 0, dIso = dateAt(st.d);
+    resLine.textContent = "";
+    resLine.appendChild(document.createTextNode("On "));
+    resLine.appendChild(h("b", { style: "color:var(--text)", text: st.d >= maxD ? fmtDate(x.date) + " (expiry)" : fmtDate(dIso) }));
+    resLine.appendChild(document.createTextNode(", if " + t.ticker + " is "));
+    resLine.appendChild(h("b", { style: "color:var(--text)", text: money(st.S) }));
+    resPl.textContent = (pos ? "+" : "−") + money(Math.abs(P)).replace("-", "");
+    resPct.textContent = (pos ? "+" : "−") + Math.abs(Math.round(P / cost * 100)) + "%";
+    resPl.style.color = resPct.style.color = pos ? "#4ade80" : "#f87171";
+    res.style.borderColor = pos ? "#4ade80" : "#f87171";
+    res.style.background = pos ? "#12301f" : "#301a1f";
+    resWorth.textContent = "Call worth about " + money(Wv) + " (you paid " + money(cost) + ")";
+    legDate.textContent = "on " + shortDate(dIso) + " '" + dIso.slice(2, 4);
+    legNow.style.display = st.d >= maxD ? "none" : "";
+    priceIn.value = String(st.S); priceOut.textContent = money(st.S);
+    dateIn.value = String(st.d); dateOut.textContent = st.d >= maxD ? fmtDate(x.date) : fmtDate(dIso);
+    var y0 = Y(0).toFixed(1); gZero.setAttribute("y1", y0); gZero.setAttribute("y2", y0);
+    var bx = X(be).toFixed(1); gBe.setAttribute("x1", bx); gBe.setAttribute("x2", bx);
+    var nx = X(t.spot).toFixed(1); gNowS.setAttribute("x1", nx); gNowS.setAttribute("x2", nx);
+    gExp.setAttribute("d", path(maxD)); gNow.setAttribute("d", path(st.d));
+    gNow.style.display = st.d >= maxD ? "none" : "";
+    var sx = X(st.S).toFixed(1); gSel.setAttribute("x1", sx); gSel.setAttribute("x2", sx);
+    gDot.setAttribute("cx", sx); gDot.setAttribute("cy", Y(P).toFixed(1));
+    chipEls.forEach(function (b, i) { b.className = marks[i][1] === st.d ? "on" : ""; });
+    if (o) {
+      var tri = iaTrio(o, st.d >= maxD ? x.date : dIso);
+      iaTicks.forEach(function (e, i) { var v = tri[i]; var vx = X(Math.min(hi, Math.max(lo, v || lo))).toFixed(1); e.setAttribute("x1", vx); e.setAttribute("x2", vx); e.style.display = v ? "" : "none"; });
+      iaBtns.innerHTML = "";
+      tri.forEach(function (v, i) {
+        if (!v) return;
+        var tgt = Math.round(Math.min(hi, Math.max(lo, v)) / step) * step;
+        iaBtns.appendChild(h("button", { type: "button", class: IA_CLS[i], style: tgt === st.S ? "outline:2px solid #e2e8f0" : "", onclick: function () { st.S = tgt; update(); } },
+          [IA_NAMES[i], h("b", { style: "display:block;font-size:15px", text: money(v) })]));
+      });
+    }
+    grid.innerHTML = "";
+    grid.appendChild(h("div"));
+    gridPrices.forEach(function (S) { grid.appendChild(h("div", { class: "small dim", style: "text-align:center;font-weight:700", text: money(S) })); });
+    gridDays.forEach(function (d, ri) {
+      grid.appendChild(h("div", { class: "small dim", style: "font-weight:700", text: ri === gridDays.length - 1 ? "Expiry" : monthLabel(d) }));
+      gridPrices.forEach(function (S) {
+        var v = pl(S, d), on = S === st.S && d === st.d;
+        var bg = v >= 0 ? (v > cost * 3 ? "#1f7a4d" : v > cost ? "#1a5e3e" : "#174a33") : (v < -cost * 0.5 ? "#4a1f27" : "#3a2329");
+        grid.appendChild(h("button", { type: "button", style: "background:" + bg + ";color:" + (v >= 0 ? "#bbf7d0" : "#fecaca") + ";border-color:" + (on ? "#e2e8f0" : "transparent"),
+          text: kfmt(v), onclick: function () { st.S = S; st.d = d; update(); } }));
+      });
+    });
+  }
+  update();
+
+  document.body.appendChild(ov);
+  document.body.style.overflow = "hidden";
+  history.pushState({ play: 1 }, "");
+  function close() { window.removeEventListener("popstate", close); ov.remove(); document.body.style.overflow = ""; }
+  window.addEventListener("popstate", close);
+}
+
 /* ---------- screens ---------- */
 var state = { data: null, view: "scan", tab: 0, settings: loadSettings(), open: false };
 var app = document.getElementById("app");
@@ -354,7 +645,15 @@ function payoffChart(o) {
   svg.appendChild(sv("text", { x: W - R, y: H - 6, "text-anchor": "end", fill: "#94a3b8", "font-size": "10" }, px(hi).replace(".00", "")));
   svg.appendChild(sv("text", { x: W / 2, y: H - 6, "text-anchor": "middle", fill: "#94a3b8", "font-size": "10" }, "share price"));
 
-  return h("div", { style: "margin-top:2px" }, [svg, h("div", { class: "small dim", text: o.caption })]);
+  if (!o.onPlay) return h("div", { style: "margin-top:2px" }, [svg, h("div", { class: "small dim", text: o.caption })]);
+  var tapArea = h("div", { class: "tappable", onclick: o.onPlay }, [svg]);
+  return h("div", { style: "margin-top:2px;display:flex;flex-direction:column;gap:6px" }, [
+    tapArea,
+    h("div", { class: "small dim", text: o.caption }),
+    h("button", { class: "playbtn", type: "button", onclick: o.onPlay }, [
+      h("span", { "aria-hidden": "true", text: "▶" }), "Play with price and date"
+    ])
+  ]);
 }
 
 
@@ -384,7 +683,10 @@ function scanCard(t, tagText, tagColor, p, budget) {
       statCell("Odds (est.)", p.odds < 1 ? "<1%" : Math.round(p.odds) + "%", tone.cls)
     ])
   ];
+  var chips = iaChips(t, p.x, p.be);
+  if (chips) kids.push(chips);
   kids.push(payoffChart({ S: t.spot, K: p.c.k, cost: p.c.cost, iv: p.c.iv, Tr: 0, be: p.be,
+    onPlay: function () { openPlay(t, p); },
     caption: "Profit or loss on expiry day (" + fmtDate(p.x.date) + ") if the share price is at each level. The green part is profit." }));
   if (over) kids.push(h("div", { class: "small a", text: "Over your " + money(budget) + " limit. Shown so you can see the cost of being near today's price." }));
   if (p.c.oi < 50) kids.push(h("div", { class: "small a", text: "Thin trading (" + p.c.oi + " open contracts), so the price you get may differ." }));
@@ -409,6 +711,8 @@ function renderScanner(t) {
     if (!x) { wrap.appendChild(h("div", { class: "note", text: "Yahoo doesn't list options this far out for " + t.ticker + " yet." })); return; }
     if (x.date === lastDate) { wrap.appendChild(h("div", { class: "note", text: "Same expiry as the one above (" + fmtDate(x.date) + "). Nothing closer is listed yet." })); return; }
     lastDate = x.date;
+    var iaRow = iaFrameRow(t, x.date);
+    if (iaRow) wrap.appendChild(iaRow);
     var p = scannerPicks(t, x, budget);
     if (!p.near) {
       var anyPrice = x.calls.some(function (c) { return c.price > 0; });
@@ -450,6 +754,10 @@ function renderTargets(t) {
     reach,
     h("button", { class: "linkbtn", type: "button", style: "width:100%;background:none;cursor:pointer", text: "Edit targets", onclick: function () { go("settings"); } })
   ]));
+  if (tg.date >= new Date().toISOString().slice(0, 10)) {
+    var iaYour = iaFrameRow(t, tg.date, "IA's prices for your date (" + fmtDate(tg.date) + "), against your " + px(tg.price));
+    if (iaYour) wrap.appendChild(iaYour);
+  }
 
   function empty(text) { wrap.appendChild(h("div", { class: "note", text: text })); }
   if (tDays < 1) { empty("That date has already passed. Pick a later date in Settings."); return wrap; }
@@ -598,7 +906,9 @@ function renderTargets(t) {
         statCell("Rise needed", ((p.be / t.spot - 1) * 100).toFixed(0) + "%", (p.be / t.spot - 1) * 100 < 10 ? "g" : ((p.be / t.spot - 1) * 100 < 25 ? "a" : "o"))
       ]),
       h("div", { class: "small dim", text: "Odds = the estimated chance " + t.ticker + " finishes above the break-even price when the call expires (same as the Scanner tab). It's not the chance of hitting your target." }),
+      iaChips(t, p.x, p.be),
       payoffChart({ S: t.spot, K: p.c.k, cost: p.c.cost, iv: p.c.iv, Tr: (p.x.days - rankDays) / 365, be: p.be, target: rankPrice,
+        onPlay: function () { openPlay(t, p, { price: rankPrice, days: Math.min(p.x.days, rankDays) }); },
         caption: fallback
           ? "Estimated profit or loss on " + fmtDate(rankDate) + " if the share price is at each level. The target line is " + px(rankPrice) + ", " + fallback.pct + "% of your " + px(tg.price) + " target."
           : "Estimated profit or loss on your target date (" + fmtDate(tg.date) + ") if the share price is at each level." }),
@@ -687,14 +997,45 @@ function renderSettings() {
 
   tickers.forEach(function (t) {
     var tg = s.targets[t.ticker] || {};
-    wrap.appendChild(h("div", { class: "box", style: "display:flex;flex-direction:column;gap:10px" }, [
+    var kids = [
       h("div", { class: "row" }, [h("div", { class: "big", text: t.ticker }), h("div", { class: "small dim", text: "Price now " + px(t.spot) })]),
       h("div", { class: "two" }, [
         h("label", null, ["I think it reaches", h("input", { type: "text", inputmode: "decimal", id: "tp-" + t.ticker, value: tg.price || "", placeholder: "e.g. " + Math.round(t.spot * 1.15) })]),
         h("label", null, ["by", h("input", { type: "date", id: "td-" + t.ticker, value: tg.date || "" })])
       ])
+    ];
+    var o = iaFor(t.ticker), far = furthestExpiry(t);
+    if (o && far) {
+      var ip = Math.round(iaPrice(o, far.date, 1));
+      kids.push(h("button", { class: "linkbtn", type: "button", style: "margin:0;background:none;cursor:pointer",
+        text: "Use IA's expected: " + money(ip) + " by " + fmtDate(far.date),
+        onclick: function () { document.getElementById("tp-" + t.ticker).value = ip; document.getElementById("td-" + t.ticker).value = far.date; } }));
+    }
+    wrap.appendChild(h("div", { class: "box", style: "display:flex;flex-direction:column;gap:10px" }, kids));
+  });
+
+  /* IA levels, editable after each new video */
+  var iaBoxS = h("div", { class: "box", style: "display:flex;flex-direction:column;gap:12px" }, [
+    h("div", { class: "big", text: "InvestAnswers levels" }),
+    h("div", { class: "small dim", text: "Update these after each new video. Changing the 2030 numbers restarts the growth from today's price. Saved on this phone only." })
+  ]);
+  tickers.forEach(function (t) {
+    var o = iaFor(t.ticker) || { view: "watching", t2030: [] };
+    function num(id, label, v) { return h("label", null, [label, h("input", { type: "text", inputmode: "decimal", id: id + t.ticker, value: v > 0 ? v : "" })]); }
+    var sel = h("select", { id: "iav-" + t.ticker });
+    ["bullish", "watching", "bearish"].forEach(function (k) { sel.appendChild(h("option", { value: k, text: IA_VIEWS[k].label })); });
+    sel.value = o.view || "watching";
+    iaBoxS.appendChild(h("div", { style: "display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px" }, [
+      h("div", { class: "row" }, [h("div", { style: "font-weight:700", text: t.ticker }), h("div", { class: "small dim", text: o.as_of ? "from " + fmtDate(o.as_of) : "none yet" })]),
+      h("div", { class: "two" }, [h("label", null, ["IA's view", sel]), num("iaf-", "Floor", o.floor)]),
+      h("div", { class: "two" }, [num("ias-", "Short-term target", o.short), h("div")]),
+      h("div", { class: "trio", style: "gap:8px" }, [num("ia0-", "2030 bear", o.t2030[0]), num("ia1-", "Expected", o.t2030[1]), num("ia2-", "Bull", o.t2030[2])])
     ]));
   });
+  iaBoxS.appendChild(h("button", { class: "ghost", type: "button", text: "Go back to the built-in IA levels", onclick: function () {
+    iaSaveEdits({}); render();
+  } }));
+  wrap.appendChild(iaBoxS);
 
   wrap.appendChild(h("div", { class: "box", style: "display:flex;flex-direction:column;gap:10px" }, [
     h("div", { class: "big", text: "Budget" }),
@@ -750,7 +1091,33 @@ function saveFromForm() {
     else delete s.targets[t.ticker];
   });
   saveSettings(s);
+  saveIAFromForm();
   go("targets");
+}
+
+function saveIAFromForm() {
+  var edits = iaEdits(), today = new Date().toISOString().slice(0, 10);
+  function val(id) { var e = document.getElementById(id); if (!e) return null; var n = parseFloat(String(e.value).replace(/[$,\s]/g, "")); return n > 0 ? n : null; }
+  state.data.tickers.forEach(function (t) {
+    if (!t.spot || !document.getElementById("iav-" + t.ticker)) return;
+    var cur = iaFor(t.ticker);
+    var view = document.getElementById("iav-" + t.ticker).value, floor = val("iaf-" + t.ticker), short = val("ias-" + t.ticker);
+    var t2030 = [val("ia0-" + t.ticker), val("ia1-" + t.ticker), val("ia2-" + t.ticker)];
+    if (!t2030[0] || !t2030[1] || !t2030[2]) {
+      if (!cur) return;           /* nothing usable typed for a stock with no levels */
+      t2030 = cur.t2030;          /* a half-filled row keeps the old 2030 numbers */
+    }
+    var same2030 = cur && cur.t2030.join() === t2030.join();
+    if (cur && same2030 && cur.view === view && (cur.floor || null) === floor && (cur.short || null) === short) return;
+    edits[t.ticker] = {
+      view: view, floor: floor, short: short, t2030: t2030,
+      floorNote: cur && (cur.floor || null) === floor ? cur.floorNote : null,
+      shortNote: cur && (cur.short || null) === short ? cur.shortNote : null,
+      base: same2030 ? cur.base : t.spot,
+      as_of: same2030 ? cur.as_of : today
+    };
+  });
+  iaSaveEdits(edits);
 }
 
 function go(view) { state.view = view; render(); window.scrollTo(0, 0); }
@@ -787,6 +1154,8 @@ function render() {
   prepare(t);
   var older = tickerNote(t, d);
   if (older) app.appendChild(h("div", { class: "note warn", text: older }));
+  var ib = iaBox(t);
+  if (ib) app.appendChild(ib);
   app.appendChild(state.view === "targets" ? renderTargets(t) : renderScanner(t));
   if (MERGER_TICKERS[t.ticker]) app.appendChild(whatIf(t));
 }
@@ -799,6 +1168,11 @@ document.getElementById("seg").addEventListener("click", function (e) {
   if (v) go(v);
 });
 document.getElementById("gear").addEventListener("click", function () { go("settings"); });
+
+fetch("ia.json?t=" + Date.now())
+  .then(function (r) { return r.ok ? r.json() : null; })
+  .then(function (j) { if (j && j.stocks) { iaFile = j; if (state.data && state.view !== "settings") render(); } })
+  .catch(function () {});
 
 fetch("results.json?t=" + Date.now())
   .then(function (r) { if (!r.ok) throw new Error("no data"); return r.json(); })

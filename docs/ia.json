@@ -1,0 +1,20 @@
+{
+  "as_of": "2026-12-18",
+  "source": "InvestAnswers: SantAI Rally dashboard and AI 13 tickers 2030 price targets, 18 Dec 2026",
+  "note": "t2030 = [bear, expected, bull] price at the end of 2030. base = share price on as_of. floor = IA's main support level. short = a nearer-term target IA mentioned. Edit in the app's Settings after each new video, or change this file.",
+  "stocks": {
+    "TSLA":  { "view": "bullish",  "base": 389,  "floor": 346, "floorNote": "solid floor since August, buy signals galore", "short": null, "t2030": [1200, 1980, 3450] },
+    "MU":    { "view": "bullish",  "base": 803,  "floor": 700, "floorNote": "buyback floor (the $627-$640 line held for weeks too)", "short": null, "t2030": [1400, 2450, 3950] },
+    "MRVL":  { "view": "bullish",  "base": 174,  "floor": 127, "floorNote": "Level 2 support, higher lows and buy signals", "short": null, "t2030": [505, 1050, 1500] },
+    "SPCX":  { "view": "bullish",  "base": 151,  "floor": 127, "floorNote": "buy signal around $127, up nearly every day since", "short": null, "shortNote": "rerating could start at Q1 earnings, late January", "t2030": [245, 449, 950] },
+    "NVDA":  { "view": "bullish",  "base": 139,  "floor": 120, "floorNote": "$120-$124 floor, mean reversion buy signal", "short": 150, "shortNote": "back to $150 within a couple of weeks", "t2030": [299, 575, 890] },
+    "ALAB":  { "view": "bullish",  "base": 237,  "floor": 176, "floorNote": "Level 2 support ($176-$178), bounced nearly 40%", "short": null, "t2030": [650, 1050, 1480] },
+    "AMD":   { "view": "bullish",  "base": 513,  "floor": null, "short": 500, "shortNote": "could break through $500", "t2030": [750, 1500, 2300] },
+    "AVGO":  { "view": "bullish",  "base": 391,  "floor": 360, "floorNote": "Level 4 support", "short": null, "t2030": [550, 950, 1300] },
+    "PLTR":  { "view": "bullish",  "base": 204,  "floor": 195, "floorNote": "yellow support line", "short": 213, "shortNote": "all-time high", "t2030": [250, 650, 1000] },
+    "GOOGL": { "view": "watching", "base": 283,  "floor": null, "short": null, "t2030": [450, 750, 1100] },
+    "GOOG":  { "view": "watching", "base": 283,  "floor": null, "short": null, "t2030": [450, 750, 1100] },
+    "ASML":  { "view": "bullish",  "base": 1435, "floor": null, "short": null, "t2030": [2000, 3000, 4200] },
+    "TSM":   { "view": "bullish",  "base": 357,  "floor": null, "short": null, "t2030": [600, 1000, 1500] }
+  }
+}
